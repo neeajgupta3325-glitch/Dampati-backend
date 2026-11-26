@@ -13,6 +13,8 @@ import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 
+import java.util.Map;
+
 @Controller
 public class MessageWebSocketController {
 
@@ -76,7 +78,7 @@ public class MessageWebSocketController {
                 response
         );
 
-// Send the saved message to the sender
+        // Send the saved message to the sender
         messagingTemplate.convertAndSendToUser(
                 saved.getSender().getEmail(),
                 "/queue/messages",
@@ -85,5 +87,38 @@ public class MessageWebSocketController {
         System.out.println("SENDER EMAIL: " + saved.getSender().getEmail());
         System.out.println("RECEIVER EMAIL: " + saved.getReceiver().getEmail());
         System.out.println("MESSAGE SAVED: " + saved.getId());
+
+
+    }
+
+    @MessageMapping("/chat.typing")
+    public void typing(
+            @Payload Map<String, Object> payload,
+            Authentication authentication) {
+
+        if (authentication == null || authentication.getName() == null) {
+            return;
+        }
+
+        Object receiverRaw = payload.get("receiverId");
+        if (!(receiverRaw instanceof Number)) {
+            return;
+        }
+        Long receiverId = ((Number) receiverRaw).longValue();
+        boolean typing = Boolean.TRUE.equals(payload.get("typing"));
+
+        User sender = userRepository.findByEmail(authentication.getName())
+                .orElse(null);
+        User receiver = userRepository.findById(receiverId).orElse(null);
+
+        if (sender == null || receiver == null
+                || sender.getId().equals(receiver.getId())) {
+            return;
+        }
+
+        messagingTemplate.convertAndSendToUser(
+                receiver.getEmail(),
+                "/queue/typing",
+                Map.of("senderId", sender.getId(), "typing", typing));
     }
 }

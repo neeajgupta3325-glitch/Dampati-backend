@@ -65,12 +65,21 @@ public class UserService {
         return null;
     }
     public User loginUser(String email, String password) {
-        Optional<User> user = userRepository.findByEmail(email);
 
-        if(user.isPresent() &&
-            passwordEncoder.matches(password, user.get().getPassword())) {
+        if (email == null || password == null) {
+            return null;
+        }
+
+        Optional<User> user = userRepository.findByEmailIgnoreCase(
+                email.trim()
+        );
+
+        if (user.isPresent() &&
+                passwordEncoder.matches(password, user.get().getPassword())) {
+
             return user.get();
         }
+
         return null;
     }
 

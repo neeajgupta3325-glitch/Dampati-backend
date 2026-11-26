@@ -4,6 +4,14 @@ package org.dampati.backend.entity;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
 
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.CollectionTable;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.Column;
+import java.util.Set;
+import java.util.HashSet;
+
+
 @Entity
 @Table(name = "messages")
 public class Message {
@@ -11,6 +19,43 @@ public class Message {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+
+    public void setId(Long id) {
+        this.id = id;
+    }
+
+    public void setSentAt(LocalDateTime sentAt) {
+        this.sentAt = sentAt;
+    }
+
+    @ElementCollection
+    @CollectionTable(
+            name = "message_deletions",
+            joinColumns = @JoinColumn(name = "message_id")
+    )
+    @Column(name = "user_id")
+    private Set<Long> deletedForUserIds = new HashSet<>();
+
+    @Column(name = "deleted_for_everyone", nullable = false)
+    private boolean deletedForEveryone = false;
+
+    public Set<Long> getDeletedForUserIds() {
+        return deletedForUserIds;
+    }
+
+    public void setDeletedForUserIds(Set<Long> deletedForUserIds) {
+        this.deletedForUserIds = deletedForUserIds;
+    }
+
+    public boolean isDeletedForEveryone() {
+        return deletedForEveryone;
+    }
+
+    public void setDeletedForEveryone(boolean deletedForEveryone) {
+        this.deletedForEveryone = deletedForEveryone;
+    }
+
 
     @ManyToOne
     @JoinColumn(name = "sender_id", nullable = false)

@@ -6,8 +6,17 @@ import org.dampati.backend.entity.User;
 import org.dampati.backend.repository.MessageRepository;
 import org.dampati.backend.repository.UserRepository;
 import org.springframework.http.HttpStatus;
+import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import java.util.Map;
+
 
 import java.util.*;
 
@@ -16,12 +25,24 @@ public class MessageService {
 
     private final MessageRepository messageRepository;
     private final UserRepository userRepository;
+    private final SimpMessagingTemplate messagingTemplate;
+    private final SimpUserRegistry userRegistry;
 
     public MessageService(
             MessageRepository messageRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            SimpMessagingTemplate messagingTemplate,
+            SimpUserRegistry userRegistry) {
         this.messageRepository = messageRepository;
         this.userRepository = userRepository;
+        this.messagingTemplate = messagingTemplate;
+        this.userRegistry = userRegistry;
+    }
+
+    public boolean isOnline(Long userId) {
+        return userRepository.findById(userId)
+                .map(u -> userRegistry.getUser(u.getEmail()) != null)
+                .orElse(false);
     }
 
     public Message sendMessage(
@@ -149,6 +170,90 @@ public class MessageService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED, "User not found"));
 
-        messageRepository.markAsSeen(currentUser.getId(), partnerId);
+        int updated = messageRepository.markAsSeen(currentUser.getId(), partnerId);
+
+        if (updated > 0) {
+            userRepository.findById(partnerId).ifPresent(partner ->
+                    messagingTemplate.convertAndSendToUser(
+                            partner.getEmail(),
+                            "/queue/seen",
+                            Map.of("readerId", currentUser.getId())));
+        }
+
     }
+
+
+    @Transactional
+    public void deleteForMe(Long messageId, String email) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "User not found"
+                ));
+
+        Message message = messageRepository.findById(messageId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Message not found"
+                ));
+
+        Long userId = user.getId();
+        Long senderId = message.getSender().getId();
+        Long receiverId = message.getReceiver().getId();
+
+        if (!userId.equals(senderId) && !userId.equals(receiverId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+
+        message.getDeletedForUserIds().add(userId);
+        messageRepository.save(message);
+
+        messagingTemplate.convertAndSendToUser(
+                email,
+                "/queue/message-deleted",
+                Map.of("messageId", messageId, "scope", "me")
+        );
+    }
+
+    @Transactional
+    public void deleteForEveryone(Long messageId, String email) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "User not found"
+                ));
+
+        Message message = messageRepository.findById(messageId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Message not found"
+                ));
+
+        if (!user.getId().equals(message.getSender().getId())) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "Only sender can delete this message for everyone"
+            );
+        }
+
+        message.setDeletedForEveryone(true);
+        message.setContent("This message was deleted");
+        messageRepository.save(message);
+
+        Map<String, Object> event = Map.of(
+                "messageId", messageId,
+                "scope", "everyone",
+                "deletedForEveryone", true
+        );
+
+        messagingTemplate.convertAndSendToUser(
+                message.getSender().getEmail(),
+                "/queue/message-deleted",
+                event
+        );
+
+        messagingTemplate.convertAndSendToUser(
+                message.getReceiver().getEmail(),
+                "/queue/message-deleted",
+                event
+        );
+    }
+
+
 }
